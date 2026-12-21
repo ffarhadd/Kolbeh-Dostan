@@ -133,6 +133,34 @@ function safeEqual(a, b) {
   return diff === 0;
 }
 
+async function readBodyLimited(request, maxBytes) {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("BODY_TOO_LARGE");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
 async function verifyPassword(password, storedHash) {
   try {
     const parts = String(storedHash || "").split("$");
@@ -194,16 +222,15 @@ async function handleLogin(request, env) {
       return response({ success: false, error: "Request too large" }, 413, ALLOWED_ORIGIN);
     }
 
-    const rawBody = await request.text();
-    if (encoder.encode(rawBody).byteLength > 8192) {
-      return response({ success: false, error: "Request too large" }, 413, ALLOWED_ORIGIN);
-    }
-
+    const rawBody = await readBodyLimited(request, 8192);
     body = JSON.parse(rawBody);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return response({ success: false, error: "Invalid JSON" }, 400, ALLOWED_ORIGIN);
     }
-  } catch {
+  } catch (error) {
+    if (error?.message === "BODY_TOO_LARGE") {
+      return response({ success: false, error: "Request too large" }, 413, ALLOWED_ORIGIN);
+    }
     return response({ success: false, error: "Invalid JSON" }, 400, ALLOWED_ORIGIN);
   }
 
