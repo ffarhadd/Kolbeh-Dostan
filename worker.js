@@ -215,6 +215,79 @@ async function authenticate(request, env) {
   return row;
 }
 
+
+async function makePasswordHash(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const derived = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, key, 256
+  ));
+  const encode = bytes => {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  };
+  return `pbkdf2$sha256$100000${encode(salt)}${encode(derived)}`;
+}
+async function readAdminJson(request, maxBytes = 8192) {
+  try {
+    const raw = await readBodyLimited(request, maxBytes);
+    const body = JSON.parse(raw || "{}");
+    return body && typeof body === "object" && !Array.isArray(body) ? body : null;
+  } catch { return null; }
+}
+async function handleAdminUsers(request, env, user) {
+  if (user.role !== "admin") return response({ success: false, error: "دسترسی غیرمجاز" }, 403, ALLOWED_ORIGIN);
+  if (request.method === "GET") {
+    const result = await env.DB.prepare("SELECT id, username, display_name, status, created_at FROM users WHERE role = 'friend' ORDER BY created_at DESC LIMIT 200").all();
+    return response({ success: true, users: result.results || [] }, 200, ALLOWED_ORIGIN);
+  }
+  const body = await readAdminJson(request);
+  if (!body) return response({ success: false, error: "درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  const action = new URL(request.url).pathname;
+  if (action === "/admin/users") {
+    const username = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
+    const displayName = typeof body.displayName === "string" ? body.displayName.trim() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!/^[a-z0-9_-]{3,32}$/.test(username) || !displayName || displayName.length > 80 || password.length < 10 || password.length > 128)
+      return response({ success: false, error: "نام کاربری، نام نمایشی یا رمز عبور معتبر نیست. رمز باید حداقل ۱۰ نویسه باشد." }, 400, ALLOWED_ORIGIN);
+    const id = crypto.randomUUID(), now = new Date().toISOString(), passwordHash = await makePasswordHash(password);
+    try {
+      await env.DB.prepare("INSERT INTO users (id, username, password_hash, display_name, status, role, created_at) VALUES (?, ?, ?, ?, 'active', 'friend', ?)").bind(id, username, passwordHash, displayName, now).run();
+    } catch (error) {
+      if (String(error?.message || "").toLowerCase().includes("unique")) return response({ success: false, error: "این نام کاربری قبلاً ثبت شده است." }, 409, ALLOWED_ORIGIN);
+      throw error;
+    }
+    return response({ success: true, message: "حساب دوست ایجاد شد.", user: { id, username, displayName, status: "active" } }, 201, ALLOWED_ORIGIN);
+  }
+  if (action === "/admin/users/password") {
+    const userId = typeof body.userId === "string" ? body.userId.trim() : "", password = typeof body.password === "string" ? body.password : "";
+    if (!userId || userId.length > 64 || password.length < 10 || password.length > 128) return response({ success: false, error: "شناسه حساب یا رمز عبور معتبر نیست؛ رمز حداقل ۱۰ نویسه باشد." }, 400, ALLOWED_ORIGIN);
+    const target = await env.DB.prepare("SELECT id FROM users WHERE id = ? AND role = 'friend'").bind(userId).first();
+    if (!target) return response({ success: false, error: "حساب دوست پیدا نشد." }, 404, ALLOWED_ORIGIN);
+    const hash = await makePasswordHash(password), now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND role = 'friend'").bind(hash, userId),
+      env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, userId)
+    ]);
+    return response({ success: true, message: "رمز عبور تغییر کرد و نشست‌های قبلی باطل شدند." }, 200, ALLOWED_ORIGIN);
+  }
+  if (action === "/admin/users/status") {
+    const userId = typeof body.userId === "string" ? body.userId.trim() : "", status = body.status;
+    if (!userId || userId.length > 64 || !["active", "blocked"].includes(status)) return response({ success: false, error: "شناسه یا وضعیت حساب معتبر نیست." }, 400, ALLOWED_ORIGIN);
+    const target = await env.DB.prepare("SELECT id FROM users WHERE id = ? AND role = 'friend'").bind(userId).first();
+    if (!target) return response({ success: false, error: "حساب دوست پیدا نشد." }, 404, ALLOWED_ORIGIN);
+    const now = new Date().toISOString();
+    if (status === "blocked") await env.DB.batch([
+      env.DB.prepare("UPDATE users SET status = 'blocked' WHERE id = ? AND role = 'friend'").bind(userId),
+      env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now, userId)
+    ]);
+    else await env.DB.prepare("UPDATE users SET status = 'active' WHERE id = ? AND role = 'friend'").bind(userId).run();
+    return response({ success: true, message: status === "blocked" ? "حساب دوست مسدود شد." : "حساب دوست فعال شد." }, 200, ALLOWED_ORIGIN);
+  }
+  return response({ success: false, error: "Not found" }, 404, ALLOWED_ORIGIN);
+}
+
 async function handleAdminDeviceResetDecision(request, env, user) {
   if (user.role !== "admin") {
     return response({ success: false, error: "دسترسی غیرمجاز" }, 403, ALLOWED_ORIGIN);
@@ -529,6 +602,12 @@ export default {
 
       if (url.pathname === "/auth/login" && request.method === "POST") {
         return await handleLogin(request, env);
+      }
+
+      if (["/admin/users", "/admin/users/password", "/admin/users/status"].includes(url.pathname) && ((url.pathname === "/admin/users" && ["GET", "POST"].includes(request.method)) || (url.pathname !== "/admin/users" && request.method === "POST"))) {
+        const user = await authenticate(request, env);
+        if (!user) return response({ success: false, error: "Unauthorized" }, 401, origin);
+        return await handleAdminUsers(request, env, user);
       }
 
       if (url.pathname === "/admin/device-reset-requests/decision" && request.method === "POST") {
