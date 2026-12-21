@@ -255,13 +255,13 @@ async function handleAdminDeviceResetDecision(request, env, user) {
          )`
       ).bind(reviewedAt, requestId, reviewedAt, user.user_id),
       env.DB.prepare(
-        `DELETE FROM devices
+        `UPDATE devices SET status = 'revoked', last_seen_at = ?
          WHERE user_id = (
            SELECT user_id FROM device_reset_requests
            WHERE id = ? AND status = 'approved'
              AND reviewed_at = ? AND reviewed_by = ?
          )`
-      ).bind(requestId, reviewedAt, user.user_id)
+      ).bind(reviewedAt, requestId, reviewedAt, user.user_id)
     ]);
   } else {
     results = await env.DB.batch([updateRequest]);
@@ -418,6 +418,28 @@ async function handleLogin(request, env) {
     device = await env.DB.prepare(
       "SELECT id, device_token_hash, status FROM devices WHERE user_id = ?"
     ).bind(user.id).first();
+  }
+
+  if (device && device.status === "revoked") {
+    const approvedReset = await env.DB.prepare(
+      `SELECT id FROM device_reset_requests
+       WHERE user_id = ? AND status = 'approved'
+         AND reviewed_at = ? AND reviewed_by IS NOT NULL
+       LIMIT 1`
+    ).bind(user.id, device.last_seen_at).first();
+
+    if (approvedReset) {
+      await env.DB.prepare(
+        `UPDATE devices
+         SET device_token_hash = ?, device_name = ?, status = 'active',
+             registered_at = ?, last_seen_at = ?
+         WHERE id = ? AND status = 'revoked' AND last_seen_at = ?`
+      ).bind(deviceHash, deviceName, timestamp, timestamp, device.id, device.last_seen_at).run();
+
+      device = await env.DB.prepare(
+        "SELECT id, device_token_hash, status FROM devices WHERE user_id = ?"
+      ).bind(user.id).first();
+    }
   }
 
   if (!device || device.status !== "active" || !safeEqual(
