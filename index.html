@@ -68,6 +68,22 @@
         <div id="requestsList" aria-live="polite"><div class="empty">در حال دریافت درخواست‌ها...</div></div>
         <div id="adminMessage" class="message" role="status" aria-live="polite"></div>
       </div>
+
+      <div id="friendManagement" class="section hidden">
+        <h2>مدیریت دوستان</h2>
+        <form id="createFriendForm">
+          <label for="newUsername">نام کاربری (حروف انگلیسی و عدد)</label>
+          <input id="newUsername" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_-]+">
+          <label for="newDisplayName">نام نمایشی</label>
+          <input id="newDisplayName" required maxlength="80">
+          <label for="newFriendPassword">رمز اولیه (حداقل ۱۰ نویسه)</label>
+          <input id="newFriendPassword" type="password" required minlength="10" maxlength="128" autocomplete="new-password">
+          <div class="actions"><button id="createFriendButton" type="submit">ایجاد حساب دوست</button></div>
+        </form>
+        <div id="friendMessage" class="message" role="status" aria-live="polite"></div>
+        <div class="topbar" style="margin-top:22px"><h2 style="margin:0">فهرست دوستان</h2><button id="refreshFriendsButton" class="secondary" type="button">به‌روزرسانی</button></div>
+        <div id="friendsList" aria-live="polite"><div class="empty">در حال دریافت فهرست...</div></div>
+      </div>
     </section>
   </main>
 
@@ -117,7 +133,8 @@
         $("roleText").textContent = user.role === "admin" ? "مدیر سامانه" : "عضو کلبه دوستان";
         $("friendArea").classList.toggle("hidden", user.role === "admin");
         $("adminArea").classList.toggle("hidden", user.role !== "admin");
-        if (user.role === "admin") await loadRequests();
+        $("friendManagement").classList.toggle("hidden", user.role !== "admin");
+        if (user.role === "admin") { await loadRequests(); await loadFriends(); }
       }
       function makeRequestCard(item) {
         const card = document.createElement("article"); card.className = "request";
@@ -161,6 +178,62 @@
           showMessage("adminMessage", error.message, "error"); firstButton.disabled = false; secondButton.disabled = false;
         }
       }
+
+
+      async function loadFriends() {
+        const list = $("friendsList"); list.replaceChildren();
+        const loading = document.createElement("div"); loading.className = "empty"; loading.textContent = "در حال دریافت فهرست..."; list.append(loading);
+        try {
+          const data = await api("/admin/users");
+          list.replaceChildren();
+          if (!data.users || !data.users.length) {
+            const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "هنوز دوستی ثبت نشده است."; list.append(empty); return;
+          }
+          data.users.forEach(friend => {
+            const card = document.createElement("article"); card.className = "request";
+            const heading = document.createElement("strong"); heading.textContent = friend.display_name + " (" + friend.username + ")";
+            const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = "وضعیت: " + (friend.status === "active" ? "فعال" : "مسدود");
+            const actions = document.createElement("div"); actions.className = "actions";
+            const statusButton = document.createElement("button"); statusButton.className = friend.status === "active" ? "danger" : "secondary";
+            statusButton.textContent = friend.status === "active" ? "مسدود کردن" : "فعال‌سازی";
+            statusButton.addEventListener("click", async () => {
+              statusButton.disabled = true;
+              try {
+                await api("/admin/users/status", { method: "POST", body: JSON.stringify({ userId: friend.id, status: friend.status === "active" ? "blocked" : "active" }) });
+                showMessage("friendMessage", "وضعیت حساب به‌روزرسانی شد."); await loadFriends();
+              } catch (error) { showMessage("friendMessage", error.message, "error"); statusButton.disabled = false; }
+            });
+            const passwordButton = document.createElement("button"); passwordButton.className = "secondary"; passwordButton.textContent = "تعیین رمز جدید";
+            passwordButton.addEventListener("click", async () => {
+              const password = prompt("رمز جدید را وارد کنید (حداقل ۱۰ نویسه).");
+              if (password === null) return;
+              if (password.length < 10 || password.length > 128) { showMessage("friendMessage", "رمز باید بین ۱۰ تا ۱۲۸ نویسه باشد.", "error"); return; }
+              passwordButton.disabled = true;
+              try {
+                const result = await api("/admin/users/password", { method: "POST", body: JSON.stringify({ userId: friend.id, password }) });
+                showMessage("friendMessage", result.message || "رمز تغییر کرد."); await loadFriends();
+              } catch (error) { showMessage("friendMessage", error.message, "error"); }
+              finally { passwordButton.disabled = false; }
+            });
+            actions.append(statusButton, passwordButton); card.append(heading, meta, actions); list.append(card);
+          });
+        } catch (error) {
+          list.replaceChildren(); const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = error.message; list.append(empty);
+        }
+      }
+
+      $("createFriendForm").addEventListener("submit", async (event) => {
+        event.preventDefault(); clearMessage("friendMessage"); setBusy($("createFriendButton"), true);
+        try {
+          const result = await api("/admin/users", { method: "POST", body: JSON.stringify({
+            username: $("newUsername").value.trim(), displayName: $("newDisplayName").value.trim(),
+            password: $("newFriendPassword").value
+          }) });
+          $("createFriendForm").reset(); showMessage("friendMessage", result.message || "حساب دوست ایجاد شد."); await loadFriends();
+        } catch (error) { showMessage("friendMessage", error.message, "error"); }
+        finally { setBusy($("createFriendButton"), false); }
+      });
+      $("refreshFriendsButton").addEventListener("click", loadFriends);
 
       $("loginForm").addEventListener("submit", async (event) => {
         event.preventDefault(); if (state.busy) return;
