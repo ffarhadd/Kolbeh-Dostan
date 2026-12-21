@@ -228,6 +228,9 @@ async function handleAdminDeviceResetDecision(request, env, user) {
     const status = error?.message === "BODY_TOO_LARGE" ? 413 : 400;
     return response({ success: false, error: "درخواست نامعتبر است." }, status, ALLOWED_ORIGIN);
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return response({ success: false, error: "ساختار درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  }
 
   const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
   const decision = body.decision;
@@ -316,6 +319,9 @@ async function handleDeviceResetRequest(request, env, user) {
   } catch (error) {
     const status = error?.message === "BODY_TOO_LARGE" ? 413 : 400;
     return response({ success: false, error: "درخواست نامعتبر است." }, status, ALLOWED_ORIGIN);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return response({ success: false, error: "ساختار درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
   }
 
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
