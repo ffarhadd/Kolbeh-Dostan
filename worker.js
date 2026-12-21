@@ -144,7 +144,7 @@ async function readBodyLimited(request, maxBytes) {
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel();
+        reader.cancel().catch(() => {});
         throw new Error("BODY_TOO_LARGE");
       }
       chunks.push(value);
@@ -218,7 +218,7 @@ async function handleLogin(request, env) {
   try {
     const contentLength = request.headers.get("Content-Length");
     if (contentLength !== null &&
-        (!/^\\d+$/.test(contentLength) || Number(contentLength) > 8192)) {
+        (!/^\d+$/.test(contentLength) || Number(contentLength) > 8192)) {
       return response({ success: false, error: "Request too large" }, 413, ALLOWED_ORIGIN);
     }
 
