@@ -177,7 +177,7 @@ async function handleUploadStart(request, env, user) {
   const fileSize = Number(body.fileSize);
   const categoryId = typeof body.categoryId === "string" && body.categoryId ? body.categoryId : null;
   if (!title || title.length > 160 || !originalName || originalName.length > 255 ||
-      /[\\/\\x00-\\x1f]/.test(originalName) || !Number.isSafeInteger(fileSize) ||
+      /[\/\x00-\x1f]/.test(originalName) || !Number.isSafeInteger(fileSize) ||
       fileSize < 1 || fileSize > 314572800 || description.length > 2000) {
     return response({ success: false, error: "مشخصات فایل معتبر نیست یا حجم آن بیش از ۳۰۰ مگابایت است." }, 400, ALLOWED_ORIGIN);
   }
