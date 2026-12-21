@@ -435,6 +435,15 @@ async function handleLogin(request, env) {
     ).bind(user.id, device.last_seen_at).first();
 
     if (approvedReset) {
+      const previousDeviceHash = decodeStoredValue(device.device_token_hash);
+      const incomingDeviceHash = decodeStoredValue(deviceHash);
+      if (safeEqual(previousDeviceHash, incomingDeviceHash)) {
+        await env.DB.prepare(
+          "INSERT INTO login_attempts (id, ip_hash, attempted_at, success) VALUES (?, ?, ?, 0)"
+        ).bind(crypto.randomUUID(), ipHash, nowSeconds).run();
+        return response({ success: false, error: "برای بازنشانی، باید از دستگاه جدیدی وارد شوید." }, 403, ALLOWED_ORIGIN);
+      }
+
       await env.DB.prepare(
         `UPDATE devices
          SET device_token_hash = ?, device_name = ?, status = 'active',
