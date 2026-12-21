@@ -215,6 +215,74 @@ async function authenticate(request, env) {
   return row;
 }
 
+async function handleAdminDeviceResetDecision(request, env, user) {
+  if (user.role !== "admin") {
+    return response({ success: false, error: "دسترسی غیرمجاز" }, 403, ALLOWED_ORIGIN);
+  }
+
+  let body;
+  try {
+    const raw = await readBodyLimited(request, 4096);
+    body = JSON.parse(raw || "{}");
+  } catch (error) {
+    const status = error?.message === "BODY_TOO_LARGE" ? 413 : 400;
+    return response({ success: false, error: "درخواست نامعتبر است." }, status, ALLOWED_ORIGIN);
+  }
+
+  const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+  const decision = body.decision;
+  if (!requestId || requestId.length > 64 || !["approved", "rejected"].includes(decision)) {
+    return response({ success: false, error: "شناسه یا تصمیم درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  }
+
+  const reviewedAt = new Date().toISOString();
+  const updateRequest = env.DB.prepare(
+    `UPDATE device_reset_requests
+     SET status = ?, reviewed_at = ?, reviewed_by = ?
+     WHERE id = ? AND status = 'pending'`
+  ).bind(decision, reviewedAt, user.user_id, requestId);
+
+  let results;
+  if (decision === "approved") {
+    results = await env.DB.batch([
+      updateRequest,
+      env.DB.prepare(
+        `UPDATE sessions SET revoked_at = ?
+         WHERE user_id = ?
+           AND EXISTS (
+             SELECT 1 FROM device_reset_requests
+             WHERE id = ? AND status = 'approved'
+               AND reviewed_at = ? AND reviewed_by = ?
+           )`
+      ).bind(reviewedAt, requestId ? (await env.DB.prepare(
+        "SELECT user_id FROM device_reset_requests WHERE id = ?"
+      ).bind(requestId).first())?.user_id || "" : "", requestId, reviewedAt, user.user_id),
+      env.DB.prepare(
+        `DELETE FROM devices
+         WHERE user_id = (
+           SELECT user_id FROM device_reset_requests
+           WHERE id = ? AND status = 'approved'
+             AND reviewed_at = ? AND reviewed_by = ?
+         )`
+      ).bind(requestId, reviewedAt, user.user_id)
+    ]);
+  } else {
+    results = await env.DB.batch([updateRequest]);
+  }
+
+  if (!results[0]?.meta || results[0].meta.changes !== 1) {
+    return response({ success: false, error: "درخواست پیدا نشد یا قبلاً بررسی شده است." }, 409, ALLOWED_ORIGIN);
+  }
+
+  return response({
+    success: true,
+    status: decision,
+    message: decision === "approved"
+      ? "درخواست تأیید شد؛ نشست‌های قبلی باطل و اتصال دستگاه قبلی آزاد شد. دستگاه جدید هنگام ورود بعدی ثبت می‌شود."
+      : "درخواست رد شد."
+  }, 200, ALLOWED_ORIGIN);
+}
+
 async function handleAdminDeviceResetList(request, env, user) {
   if (user.role !== "admin") {
     return response({ success: false, error: "دسترسی غیرمجاز" }, 403, ALLOWED_ORIGIN);
@@ -427,6 +495,12 @@ export default {
 
       if (url.pathname === "/auth/login" && request.method === "POST") {
         return await handleLogin(request, env);
+      }
+
+      if (url.pathname === "/admin/device-reset-requests/decision" && request.method === "POST") {
+        const user = await authenticate(request, env);
+        if (!user) return response({ success: false, error: "Unauthorized" }, 401, origin);
+        return await handleAdminDeviceResetDecision(request, env, user);
       }
 
       if (url.pathname === "/admin/device-reset-requests" && request.method === "GET") {
