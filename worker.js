@@ -90,6 +90,216 @@ async function checkFilebase(env) {
   }
 }
 
+
+function rfc3986(value) {
+  return encodeURIComponent(String(value)).replace(/[!'()*]/g, ch =>
+    "%" + ch.charCodeAt(0).toString(16).toUpperCase()
+  );
+}
+function canonicalQuery(params) {
+  return params.map(([k, v]) => [rfc3986(k), rfc3986(v)])
+    .sort((a, b) => a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]))
+    .map(([k, v]) => k + "=" + v).join("&");
+}
+function s3ObjectPath(bucket, key) {
+  return "/" + rfc3986(bucket) + "/" + key.split("/").map(rfc3986).join("/");
+}
+async function s3SignedRequest(env, method, key, query = [], body = "") {
+  const endpoint = new URL(env.S3_ENDPOINT);
+  const region = env.S3_REGION || "auto";
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const payloadHash = await sha256(body);
+  const path = s3ObjectPath(env.S3_BUCKET, key);
+  const q = canonicalQuery(query);
+  const headers = "host:" + endpoint.host + "\n" +
+    "x-amz-content-sha256:" + payloadHash + "\n" +
+    "x-amz-date:" + amzDate + "\n";
+  const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+  const canonicalRequest = [method, path, q, headers, signedHeaders, payloadHash].join("\n");
+  const scope = dateStamp + "/" + region + "/s3/aws4_request";
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256(canonicalRequest)].join("\n");
+  const signingKey = await getSigningKey(env.S3_SECRET_ACCESS_KEY, dateStamp, region);
+  const keyObject = await crypto.subtle.importKey("raw", signingKey,
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = toHex(await crypto.subtle.sign("HMAC", keyObject, encoder.encode(stringToSign)));
+  const authorization = "AWS4-HMAC-SHA256 Credential=" + env.S3_ACCESS_KEY_ID + "/" + scope +
+    ", SignedHeaders=" + signedHeaders + ", Signature=" + signature;
+  return fetch(endpoint.origin + path + (q ? "?" + q : ""), {
+    method,
+    headers: {
+      "x-amz-date": amzDate,
+      "x-amz-content-sha256": payloadHash,
+      "Authorization": authorization,
+      ...(body ? { "Content-Type": "application/xml" } : {})
+    },
+    body: body || undefined
+  });
+}
+async function presignUploadPart(env, key, uploadId, partNumber) {
+  const endpoint = new URL(env.S3_ENDPOINT);
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const dateStamp = amzDate.slice(0, 8);
+  const region = env.S3_REGION || "auto";
+  const scope = dateStamp + "/" + region + "/s3/aws4_request";
+  const params = [
+    ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
+    ["X-Amz-Credential", env.S3_ACCESS_KEY_ID + "/" + scope],
+    ["X-Amz-Date", amzDate],
+    ["X-Amz-Expires", "900"],
+    ["X-Amz-SignedHeaders", "host"],
+    ["partNumber", String(partNumber)],
+    ["uploadId", uploadId]
+  ];
+  const path = s3ObjectPath(env.S3_BUCKET, key);
+  const q = canonicalQuery(params);
+  const canonicalRequest = ["PUT", path, q, "host:" + endpoint.host + "\n", "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, await sha256(canonicalRequest)].join("\n");
+  const signingKey = await getSigningKey(env.S3_SECRET_ACCESS_KEY, dateStamp, region);
+  const keyObject = await crypto.subtle.importKey("raw", signingKey,
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = toHex(await crypto.subtle.sign("HMAC", keyObject, encoder.encode(stringToSign)));
+  return endpoint.origin + path + "?" + q + "&X-Amz-Signature=" + signature;
+}
+function xmlValue(xml, name) {
+  const match = xml.match(new RegExp("<" + name + ">([\\s\\S]*?)</" + name + ">"));
+  return match ? match[1].replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">") : "";
+}
+async function handleUploadStart(request, env, user) {
+  const body = await readAdminJson(request, 8192);
+  if (!body) return response({ success: false, error: "درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const originalName = typeof body.originalName === "string" ? body.originalName.trim() : "";
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const mimeType = typeof body.mimeType === "string" ? body.mimeType.trim().slice(0, 160) : "application/octet-stream";
+  const fileSize = Number(body.fileSize);
+  const categoryId = typeof body.categoryId === "string" && body.categoryId ? body.categoryId : null;
+  if (!title || title.length > 160 || !originalName || originalName.length > 255 ||
+      /[\\/\\x00-\\x1f]/.test(originalName) || !Number.isSafeInteger(fileSize) ||
+      fileSize < 1 || fileSize > 314572800 || description.length > 2000) {
+    return response({ success: false, error: "مشخصات فایل معتبر نیست یا حجم آن بیش از ۳۰۰ مگابایت است." }, 400, ALLOWED_ORIGIN);
+  }
+  if (categoryId) {
+    const category = await env.DB.prepare("SELECT id FROM categories WHERE id = ?").bind(categoryId).first();
+    if (!category) return response({ success: false, error: "دسته‌بندی پیدا نشد." }, 400, ALLOWED_ORIGIN);
+  }
+  const now = new Date().toISOString();
+  const usage = await env.DB.prepare(
+    "SELECT COALESCE((SELECT SUM(file_size) FROM files WHERE status='active'),0) AS stored, " +
+    "COALESCE((SELECT SUM(file_size) FROM upload_sessions WHERE status IN ('uploading','completing') AND expires_at > ?),0) AS reserved"
+  ).bind(now).first();
+  if ((usage.stored || 0) + (usage.reserved || 0) + fileSize > 2147483648) {
+    return response({ success: false, error: "فضای ذخیره‌سازی کافی نیست؛ سقف کل ۲ گیگابایت است." }, 413, ALLOWED_ORIGIN);
+  }
+  const id = crypto.randomUUID();
+  const objectKey = "uploads/" + id;
+  let uploadId = "";
+  try {
+    const started = await s3SignedRequest(env, "POST", objectKey, [["uploads", ""]]);
+    const xml = await started.text();
+    if (!started.ok) {
+      console.error("S3 multipart initiation failed:", started.status, xml.slice(0, 500));
+      return response({ success: false, error: "شروع آپلود در فضای ذخیره‌سازی ناموفق بود." }, 502, ALLOWED_ORIGIN);
+    }
+    uploadId = xmlValue(xml, "UploadId");
+    if (!uploadId) throw new Error("Missing multipart UploadId");
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      "INSERT INTO upload_sessions (id,user_id,upload_id,object_key,title,description,original_name,mime_type,file_size,category_id,status,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,'uploading',?)"
+    ).bind(id,user.user_id,uploadId,objectKey,title,description,originalName,mimeType,fileSize,categoryId,expiresAt).run();
+    return response({ success: true, uploadSessionId: id, partSize: 10485760,
+      totalParts: Math.ceil(fileSize / 10485760), expiresAt }, 201, ALLOWED_ORIGIN);
+  } catch (error) {
+    if (uploadId) {
+      try { await s3SignedRequest(env, "DELETE", objectKey, [["uploadId", uploadId]]); } catch {}
+    }
+    console.error("UPLOAD START ERROR:", error?.message || String(error));
+    return response({ success: false, error: "ثبت جلسه آپلود ناموفق بود." }, 500, ALLOWED_ORIGIN);
+  }
+}
+async function getOwnedUpload(env, id, userId) {
+  return env.DB.prepare(
+    "SELECT * FROM upload_sessions WHERE id=? AND user_id=? AND status='uploading' AND expires_at>?"
+  ).bind(id,userId,new Date().toISOString()).first();
+}
+async function handleUploadPartUrl(request, env, user) {
+  const body = await readAdminJson(request, 4096);
+  if (!body || typeof body.uploadSessionId !== "string") return response({ success: false, error: "درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  const partNumber = Number(body.partNumber);
+  const session = await getOwnedUpload(env, body.uploadSessionId, user.user_id);
+  if (!session) return response({ success: false, error: "جلسه آپلود معتبر یا فعال نیست." }, 404, ALLOWED_ORIGIN);
+  const count = Math.ceil(session.file_size / 10485760);
+  if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > count || partNumber > 10000)
+    return response({ success: false, error: "شماره قطعه نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  return response({ success: true, url: await presignUploadPart(env, session.object_key, session.upload_id, partNumber), expiresIn: 900 }, 200, ALLOWED_ORIGIN);
+}
+async function handleUploadComplete(request, env, user) {
+  const body = await readAdminJson(request, 65536);
+  if (!body || typeof body.uploadSessionId !== "string" || !Array.isArray(body.parts))
+    return response({ success: false, error: "فهرست قطعات نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  const session = await getOwnedUpload(env, body.uploadSessionId, user.user_id);
+  if (!session) return response({ success: false, error: "جلسه آپلود معتبر یا فعال نیست." }, 404, ALLOWED_ORIGIN);
+  const expectedCount = Math.ceil(session.file_size / 10485760);
+  if (body.parts.length !== expectedCount) return response({ success: false, error: "تعداد قطعات آپلود کامل نیست." }, 400, ALLOWED_ORIGIN);
+  const parts = [];
+  for (let i = 0; i < body.parts.length; i++) {
+    const p = body.parts[i];
+    if (!p || Number(p.partNumber) !== i + 1 || typeof p.etag !== "string" ||
+        p.etag.length > 200 || !/^"?[A-Fa-f0-9-]+"?$/.test(p.etag))
+      return response({ success: false, error: "اطلاعات یکی از قطعات نامعتبر است." }, 400, ALLOWED_ORIGIN);
+    parts.push({ number: i + 1, etag: p.etag.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") });
+  }
+  const xml = "<CompleteMultipartUpload>" + parts.map(p =>
+    "<Part><PartNumber>" + p.number + "</PartNumber><ETag>" + p.etag + "</ETag></Part>"
+  ).join("") + "</CompleteMultipartUpload>";
+  const lock = await env.DB.prepare(
+    "UPDATE upload_sessions SET status='completing' WHERE id=? AND user_id=? AND status='uploading'"
+  ).bind(session.id,user.user_id).run();
+  if (!lock.meta || lock.meta.changes !== 1) return response({ success: false, error: "این آپلود قبلاً در حال تکمیل یا بسته شده است." }, 409, ALLOWED_ORIGIN);
+  try {
+    const completed = await s3SignedRequest(env, "POST", session.object_key, [["uploadId", session.upload_id]], xml);
+    const resultXml = await completed.text();
+    if (!completed.ok || /<Error[ >]/.test(resultXml)) {
+      await env.DB.prepare("UPDATE upload_sessions SET status='uploading' WHERE id=? AND status='completing'").bind(session.id).run();
+      console.error("S3 multipart completion failed:", completed.status, resultXml.slice(0,500));
+      return response({ success: false, error: "تکمیل فایل در فضای ذخیره‌سازی ناموفق بود." }, 502, ALLOWED_ORIGIN);
+    }
+    const fileId = crypto.randomUUID();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO files (id,title,description,original_name,object_key,mime_type,file_size,category_id,uploaded_by,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,'active',?)"
+      ).bind(fileId,session.title,session.description,session.original_name,session.object_key,session.mime_type,session.file_size,session.category_id,user.user_id,new Date().toISOString()).run();
+    } catch (dbError) {
+      try { await s3SignedRequest(env, "DELETE", session.object_key); } catch {}
+      await env.DB.prepare("UPDATE upload_sessions SET status='failed' WHERE id=?").bind(session.id).run();
+      console.error("FILE METADATA INSERT ERROR:", dbError?.message || String(dbError));
+      return response({ success: false, error: "ثبت مشخصات فایل ناموفق بود؛ فایل ذخیره‌شده پاک‌سازی شد." }, 409, ALLOWED_ORIGIN);
+    }
+    await env.DB.prepare("UPDATE upload_sessions SET status='completed' WHERE id=?").bind(session.id).run();
+    return response({ success: true, fileId, message: "فایل با موفقیت ثبت شد." }, 201, ALLOWED_ORIGIN);
+  } catch (error) {
+    await env.DB.prepare("UPDATE upload_sessions SET status='uploading' WHERE id=? AND status='completing'").bind(session.id).run();
+    console.error("UPLOAD COMPLETE ERROR:", error?.message || String(error));
+    return response({ success: false, error: "خطا هنگام تکمیل آپلود." }, 500, ALLOWED_ORIGIN);
+  }
+}
+async function handleUploadAbort(request, env, user) {
+  const body = await readAdminJson(request, 4096);
+  if (!body || typeof body.uploadSessionId !== "string") return response({ success: false, error: "درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  const session = await getOwnedUpload(env, body.uploadSessionId, user.user_id);
+  if (!session) return response({ success: false, error: "جلسه آپلود معتبر یا فعال نیست." }, 404, ALLOWED_ORIGIN);
+  const aborted = await s3SignedRequest(env, "DELETE", session.object_key, [["uploadId", session.upload_id]]);
+  const xml = await aborted.text();
+  if (!aborted.ok) {
+    console.error("S3 abort failed:", aborted.status, xml.slice(0,300));
+    return response({ success: false, error: "لغو آپلود در فضای ذخیره‌سازی ناموفق بود." }, 502, ALLOWED_ORIGIN);
+  }
+  await env.DB.prepare("UPDATE upload_sessions SET status='aborted' WHERE id=? AND status='uploading'").bind(session.id).run();
+  return response({ success: true, message: "آپلود لغو شد." }, 200, ALLOWED_ORIGIN);
+}
+
 const ALLOWED_ORIGIN = "https://ffarhadd.github.io";
 const SESSION_DAYS = 7;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
@@ -598,6 +808,16 @@ export default {
           database,
           filebase: storage
         }, 200, origin);
+      }
+
+
+      if (["/uploads/start", "/uploads/part-url", "/uploads/complete", "/uploads/abort"].includes(url.pathname) && request.method === "POST") {
+        const user = await authenticate(request, env);
+        if (!user) return response({ success: false, error: "Unauthorized" }, 401, origin);
+        if (url.pathname === "/uploads/start") return await handleUploadStart(request, env, user);
+        if (url.pathname === "/uploads/part-url") return await handleUploadPartUrl(request, env, user);
+        if (url.pathname === "/uploads/complete") return await handleUploadComplete(request, env, user);
+        if (url.pathname === "/uploads/abort") return await handleUploadAbort(request, env, user);
       }
 
       if (url.pathname === "/auth/login" && request.method === "POST") {
