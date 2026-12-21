@@ -52,6 +52,38 @@
     #friendManagement form{background:#f7f5ec;border:1px solid #ece6d8;border-radius:17px;padding:17px}
     #friendsList .request{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
     #friendsList .request .actions{margin:0}
+    /* داشبورد مدیر و پنل دوستان */
+    .wrap{max-width:980px}
+    #homePanel{padding:32px;background:linear-gradient(160deg,#fffdf8 0%,#fbfaf3 100%)}
+    #homePanel>.topbar{padding:17px 20px;margin:-5px -5px 26px;background:#f1f1e7;border:1px solid #e4e6d8;border-radius:18px}
+    .welcome{color:#687665}
+    .welcome strong{display:inline-block;margin-right:4px}
+    #roleText{font-size:12px;color:#71816e}
+    #friendArea{padding:22px;background:#f7f5ec;border:1px solid #ebe5d7;border-radius:20px}
+    #friendArea h2{margin-bottom:8px}
+    #friendArea .meta{max-width:720px}
+    #resetForm{margin-top:18px}
+    #adminArea{padding:22px;background:#f7f5ec;border:1px solid #ebe5d7;border-radius:20px}
+    #adminArea .topbar{padding-bottom:13px;border-bottom:1px solid #e6e2d5}
+    #friendManagement{margin-top:24px;padding-top:26px}
+    #friendManagement>h2{font-size:21px}
+    #friendManagement form{max-width:720px;box-shadow:0 7px 22px #314c3509}
+    #friendManagement .topbar{margin-top:28px!important;padding:15px 17px;background:#f1f1e7;border:1px solid #e4e6d8;border-radius:16px}
+    .request{transition:transform .18s,border-color .18s,box-shadow .18s}
+    .request:hover{transform:translateY(-2px);border-color:#d8dfcf;box-shadow:0 9px 22px #314c3515}
+    #requestsList .request{border-right:4px solid #8da27e}
+    #friendsList .request{background:#fffefa;border-right:4px solid #9aab88}
+    #friendsList .request strong{color:var(--deep);font-size:14px}
+    #friendsList .request .meta{margin-top:5px}
+    #friendsList .request .actions button{min-width:125px}
+    .empty{background:#fffefa;border:1px dashed #dcdccc;border-radius:14px}
+    @media(max-width:560px){
+      #homePanel{padding:19px 15px}
+      #homePanel>.topbar{margin:0 0 20px;padding:14px}
+      #friendArea,#adminArea{padding:16px}
+      #friendManagement form{padding:14px}
+      #friendManagement .topbar{align-items:center}
+    }
     @media(max-width:560px){
       body{padding:14px 11px}.panel{padding:20px 17px;border-radius:20px}
       .wrap{margin:2vh auto}.brand h1{font-size:25px}.logo{width:66px;height:66px;border-radius:22px}
