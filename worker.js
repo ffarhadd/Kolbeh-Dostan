@@ -248,15 +248,12 @@ async function handleAdminDeviceResetDecision(request, env, user) {
       updateRequest,
       env.DB.prepare(
         `UPDATE sessions SET revoked_at = ?
-         WHERE user_id = ?
-           AND EXISTS (
-             SELECT 1 FROM device_reset_requests
-             WHERE id = ? AND status = 'approved'
-               AND reviewed_at = ? AND reviewed_by = ?
-           )`
-      ).bind(reviewedAt, requestId ? (await env.DB.prepare(
-        "SELECT user_id FROM device_reset_requests WHERE id = ?"
-      ).bind(requestId).first())?.user_id || "" : "", requestId, reviewedAt, user.user_id),
+         WHERE user_id = (
+           SELECT user_id FROM device_reset_requests
+           WHERE id = ? AND status = 'approved'
+             AND reviewed_at = ? AND reviewed_by = ?
+         )`
+      ).bind(reviewedAt, requestId, reviewedAt, user.user_id),
       env.DB.prepare(
         `DELETE FROM devices
          WHERE user_id = (
