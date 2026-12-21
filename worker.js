@@ -215,6 +215,34 @@ async function authenticate(request, env) {
   return row;
 }
 
+async function handleAdminDeviceResetList(request, env, user) {
+  if (user.role !== "admin") {
+    return response({ success: false, error: "دسترسی غیرمجاز" }, 403, ALLOWED_ORIGIN);
+  }
+
+  const url = new URL(request.url);
+  const requestedStatus = url.searchParams.get("status") || "pending";
+  const allowedStatuses = ["pending", "approved", "rejected"];
+  if (!allowedStatuses.includes(requestedStatus)) {
+    return response({ success: false, error: "وضعیت درخواست نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  }
+
+  const result = await env.DB.prepare(
+    `SELECT r.id, r.user_id, u.username, u.display_name,
+            r.reason, r.status, r.requested_at, r.reviewed_at, r.reviewed_by
+     FROM device_reset_requests r
+     JOIN users u ON u.id = r.user_id
+     WHERE r.status = ?
+     ORDER BY r.requested_at ASC
+     LIMIT 100`
+  ).bind(requestedStatus).all();
+
+  return response({
+    success: true,
+    requests: result.results || []
+  }, 200, ALLOWED_ORIGIN);
+}
+
 async function handleDeviceResetRequest(request, env, user) {
   let body;
   try {
@@ -399,6 +427,12 @@ export default {
 
       if (url.pathname === "/auth/login" && request.method === "POST") {
         return await handleLogin(request, env);
+      }
+
+      if (url.pathname === "/admin/device-reset-requests" && request.method === "GET") {
+        const user = await authenticate(request, env);
+        if (!user) return response({ success: false, error: "Unauthorized" }, 401, origin);
+        return await handleAdminDeviceResetList(request, env, user);
       }
 
       if (url.pathname === "/device-reset/request" && request.method === "POST") {
