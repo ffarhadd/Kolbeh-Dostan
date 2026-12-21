@@ -188,10 +188,21 @@ async function authenticate(request, env) {
 async function handleLogin(request, env) {
   let body;
   try {
-    if (Number(request.headers.get("Content-Length") || 0) > 8192) {
+    const contentLength = request.headers.get("Content-Length");
+    if (contentLength !== null &&
+        (!/^\\d+$/.test(contentLength) || Number(contentLength) > 8192)) {
       return response({ success: false, error: "Request too large" }, 413, ALLOWED_ORIGIN);
     }
-    body = await request.json();
+
+    const rawBody = await request.text();
+    if (encoder.encode(rawBody).byteLength > 8192) {
+      return response({ success: false, error: "Request too large" }, 413, ALLOWED_ORIGIN);
+    }
+
+    body = JSON.parse(rawBody);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return response({ success: false, error: "Invalid JSON" }, 400, ALLOWED_ORIGIN);
+    }
   } catch {
     return response({ success: false, error: "Invalid JSON" }, 400, ALLOWED_ORIGIN);
   }
