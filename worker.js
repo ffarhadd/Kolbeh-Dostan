@@ -201,7 +201,9 @@ async function authenticate(request, env) {
   const now = new Date().toISOString();
   const row = await env.DB.prepare(
     `SELECT s.id AS session_id, s.user_id, u.username, u.display_name, u.role, u.status
-     FROM sessions s JOIN users u ON u.id = s.user_id
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     JOIN devices d ON d.user_id = s.user_id AND d.status = 'active'
      WHERE s.token_hash = ? AND s.revoked_at IS NULL
        AND s.expires_at > ? AND u.status = 'active'`
   ).bind(tokenHash, now).first();
