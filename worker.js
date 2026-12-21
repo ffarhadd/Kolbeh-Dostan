@@ -215,6 +215,40 @@ async function authenticate(request, env) {
   return row;
 }
 
+async function handleDeviceResetRequest(request, env, user) {
+  let body;
+  try {
+    const raw = await readBodyLimited(request, 4096);
+    body = JSON.parse(raw || "{}");
+  } catch (error) {
+    const status = error?.message === "BODY_TOO_LARGE" ? 413 : 400;
+    return response({ success: false, error: "درخواست نامعتبر است." }, status, ALLOWED_ORIGIN);
+  }
+
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (reason.length < 5 || reason.length > 500) {
+    return response({ success: false, error: "شرح درخواست باید بین ۵ تا ۵۰۰ نویسه باشد." }, 400, ALLOWED_ORIGIN);
+  }
+  if (user.role === "admin") {
+    return response({ success: false, error: "مدیر نیازی به درخواست بازنشانی دستگاه ندارد." }, 403, ALLOWED_ORIGIN);
+  }
+
+  const now = new Date().toISOString();
+  const result = await env.DB.prepare(
+    `INSERT INTO device_reset_requests (id, user_id, reason, status, requested_at)
+     SELECT ?, ?, ?, 'pending', ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM device_reset_requests
+       WHERE user_id = ? AND status = 'pending'
+     )`
+  ).bind(crypto.randomUUID(), user.user_id, reason, now, user.user_id).run();
+
+  if (!result.meta || result.meta.changes !== 1) {
+    return response({ success: false, error: "برای این حساب یک درخواست در انتظار بررسی وجود دارد." }, 409, ALLOWED_ORIGIN);
+  }
+  return response({ success: true, message: "درخواست بازنشانی دستگاه ثبت شد و منتظر تأیید مدیر است." }, 201, ALLOWED_ORIGIN);
+}
+
 async function handleLogin(request, env) {
   let body;
   try {
@@ -365,6 +399,12 @@ export default {
 
       if (url.pathname === "/auth/login" && request.method === "POST") {
         return await handleLogin(request, env);
+      }
+
+      if (url.pathname === "/device-reset/request" && request.method === "POST") {
+        const user = await authenticate(request, env);
+        if (!user) return response({ success: false, error: "Unauthorized" }, 401, origin);
+        return await handleDeviceResetRequest(request, env, user);
       }
 
       if (url.pathname === "/auth/me" && request.method === "GET") {
