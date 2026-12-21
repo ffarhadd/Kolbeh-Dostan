@@ -6,30 +6,60 @@
   <meta name="theme-color" content="#173d35">
   <title>کلبه دوستان</title>
   <style>
-    :root{color-scheme:light;--green:#245b49;--deep:#173d35;--muted:#687a71;--bg:#f2f5f1;--line:#e2e9e3}
+    :root{
+      color-scheme:light;
+      --green:#315b43;--green-2:#477653;--deep:#203d2d;
+      --cream:#f5f0e4;--paper:#fffdf8;--sand:#e9e0ce;
+      --muted:#778274;--line:#e8e2d5;--ink:#29372d;
+      --shadow:0 18px 48px rgba(40,65,43,.09);
+    }
     *{box-sizing:border-box}
-    body{margin:0;min-height:100vh;font-family:Tahoma,Arial,sans-serif;background:var(--bg);color:#20352e;padding:24px}
-    .wrap{width:100%;max-width:760px;margin:5vh auto}
-    .brand{text-align:center;margin-bottom:22px}.logo{font-size:44px}.brand h1{margin:8px 0;color:var(--green);font-size:28px}.brand p{margin:0;color:var(--muted);font-size:14px;line-height:1.9}
-    .panel{background:#fff;border:1px solid var(--line);border-radius:20px;padding:26px;box-shadow:0 12px 35px #183d3510}
-    h2{font-size:19px;margin:0 0 18px;color:var(--deep)}
-    label{display:block;font-size:13px;margin:14px 0 7px;color:#42584d}
-    input,textarea{width:100%;font:inherit;font-size:14px;padding:13px;border:1px solid #d7e1d9;border-radius:11px;background:#fff;color:#20352e;outline:none}
-    input:focus,textarea:focus{border-color:#5a9277;box-shadow:0 0 0 3px #5a92771a}
-    textarea{min-height:105px;resize:vertical;line-height:1.8}
-    button{font:inherit;border:0;border-radius:11px;padding:12px 17px;cursor:pointer;background:var(--green);color:white;font-size:14px}
-    button:disabled{opacity:.55;cursor:wait}.secondary{background:#edf3ef;color:var(--green)}.danger{background:#fff0ee;color:#a33d34}
-    .actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:18px}.hidden{display:none!important}
-    .message{margin-top:15px;padding:11px 13px;border-radius:10px;font-size:13px;line-height:1.8;display:none}
-    .message.show{display:block}.message.error{background:#fff0ee;color:#9c332b}.message.ok{background:#eaf5ed;color:#286b43}
+    body{margin:0;min-height:100vh;font-family:Tahoma,Arial,sans-serif;background:radial-gradient(ellipse at 12% 5%,#e7ead9 0,transparent 34%),linear-gradient(145deg,#f7f3e9,#eeefe5);color:var(--ink);padding:28px 18px}
+    .wrap{width:100%;max-width:820px;margin:4vh auto}
+    .brand{text-align:center;margin-bottom:26px}
+    .logo{display:grid;place-items:center;width:76px;height:76px;margin:0 auto 12px;border-radius:26px;background:linear-gradient(145deg,#426d4d,#234632);box-shadow:0 12px 26px #244a342b;font-size:37px}
+    .brand h1{margin:8px 0;color:var(--deep);font-size:30px;letter-spacing:-.5px}
+    .brand p{margin:0;color:var(--muted);font-size:13px;line-height:2}
+    .panel{background:rgba(255,253,248,.96);border:1px solid #e6dfd0;border-radius:24px;padding:30px;box-shadow:var(--shadow);backdrop-filter:blur(8px)}
+    h2{font-size:19px;margin:0 0 18px;color:var(--deep);letter-spacing:-.2px}
+    label{display:block;font-size:13px;font-weight:600;margin:15px 0 8px;color:#52634f}
+    input,textarea{width:100%;font:inherit;font-size:14px;padding:14px 15px;border:1px solid #dedbce;border-radius:13px;background:#fffefa;color:var(--ink);outline:none;transition:border-color .18s,box-shadow .18s}
+    input::placeholder,textarea::placeholder{color:#a4a99d}
+    input:focus,textarea:focus{border-color:#729575;box-shadow:0 0 0 4px #72957520}
+    textarea{min-height:110px;resize:vertical;line-height:1.9}
+    button{font:inherit;border:0;border-radius:13px;padding:12px 19px;cursor:pointer;background:linear-gradient(135deg,var(--green-2),var(--green));color:#fff;font-size:13px;font-weight:600;box-shadow:0 5px 12px #315b431c;transition:transform .16s,filter .16s,box-shadow .16s}
+    button:hover{filter:brightness(1.06);transform:translateY(-1px);box-shadow:0 8px 17px #315b4326}
+    button:active{transform:translateY(0)}
+    button:disabled{opacity:.55;cursor:wait;transform:none}
+    .secondary{background:#edf0e5;color:var(--green);box-shadow:none;border:1px solid #e0e6d8}
+    .secondary:hover{background:#e4eadc;box-shadow:none}
+    .danger{background:#f8e9e3;color:#9b4939;box-shadow:none;border:1px solid #f0d8cf}
+    .danger:hover{background:#f3ddd4;box-shadow:none}
+    .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+    .hidden{display:none!important}
+    .message{margin-top:15px;padding:12px 15px;border-radius:13px;font-size:13px;line-height:1.9;display:none}
+    .message.show{display:block}.message.error{background:#f9e9e3;color:#944536;border:1px solid #f0d9cf}.message.ok{background:#eaf1e5;color:#356344;border:1px solid #dce8d6}
     .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
-    .welcome{font-size:14px;color:var(--muted);line-height:1.8}.welcome strong{color:var(--deep)}
-    .request{border:1px solid var(--line);border-radius:13px;padding:15px;margin:12px 0}
-    .request p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:13px;color:#52645a}
-    .meta{font-size:12px;color:#78877f;line-height:1.9}.request .actions{margin-top:10px}
-    .section{border-top:1px solid var(--line);margin-top:24px;padding-top:22px}
-    .empty{color:var(--muted);font-size:13px;padding:16px 0}
-    @media(max-width:520px){body{padding:14px}.panel{padding:20px}.wrap{margin:2vh auto}.brand h1{font-size:24px}}
+    .welcome{font-size:14px;color:var(--muted);line-height:2}
+    .welcome strong{color:var(--deep);font-size:18px}
+    .request{background:#fffefa;border:1px solid var(--line);border-radius:17px;padding:17px;margin:13px 0;box-shadow:0 5px 16px #314c3510}
+    .request p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;font-size:13px;color:#586657;margin-bottom:2px}
+    .meta{font-size:12px;color:#818a7b;line-height:2}
+    .request .actions{margin-top:12px}
+    .section{border-top:1px solid var(--line);margin-top:28px;padding-top:25px}
+    .empty{color:var(--muted);font-size:13px;padding:17px 4px;line-height:1.9}
+    #loginButton{min-width:120px}
+    #friendManagement form{background:#f7f5ec;border:1px solid #ece6d8;border-radius:17px;padding:17px}
+    #friendsList .request{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    #friendsList .request .actions{margin:0}
+    @media(max-width:560px){
+      body{padding:14px 11px}.panel{padding:20px 17px;border-radius:20px}
+      .wrap{margin:2vh auto}.brand h1{font-size:25px}.logo{width:66px;height:66px;border-radius:22px}
+      .topbar{align-items:flex-start}.actions button{flex:1 1 auto}
+      #friendsList .request{align-items:flex-start;flex-direction:column}
+      #friendsList .request .actions{width:100%}#friendsList .request .actions button{flex:1}
+    }
+    @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
   </style>
 </head>
 <body>
