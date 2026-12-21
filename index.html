@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="fa" dir="rtl">
 <head>
@@ -7,60 +6,199 @@
   <meta name="theme-color" content="#173d35">
   <title>کلبه دوستان</title>
   <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      font-family: Tahoma, sans-serif;
-      background: #f2f5f1;
-      color: #20352e;
-      display: grid;
-      place-items: center;
-      padding: 20px;
-    }
-    .panel {
-      width: 100%;
-      max-width: 440px;
-      background: white;
-      border-radius: 20px;
-      padding: 36px 25px;
-      text-align: center;
-      box-shadow: 0 12px 35px #183d3515;
-    }
-    .logo {
-      font-size: 48px;
-      margin-bottom: 15px;
-    }
-    h1 {
-      margin: 0 0 12px;
-      color: #245b49;
-      font-size: 27px;
-    }
-    p {
-      color: #687a71;
-      line-height: 2;
-      font-size: 14px;
-    }
-    .status {
-      display: inline-block;
-      margin-top: 15px;
-      padding: 9px 17px;
-      border-radius: 30px;
-      background: #e8f4eb;
-      color: #286b43;
-      font-size: 13px;
-    }
+    :root{color-scheme:light;--green:#245b49;--deep:#173d35;--muted:#687a71;--bg:#f2f5f1;--line:#e2e9e3}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;font-family:Tahoma,Arial,sans-serif;background:var(--bg);color:#20352e;padding:24px}
+    .wrap{width:100%;max-width:760px;margin:5vh auto}
+    .brand{text-align:center;margin-bottom:22px}.logo{font-size:44px}.brand h1{margin:8px 0;color:var(--green);font-size:28px}.brand p{margin:0;color:var(--muted);font-size:14px;line-height:1.9}
+    .panel{background:#fff;border:1px solid var(--line);border-radius:20px;padding:26px;box-shadow:0 12px 35px #183d3510}
+    h2{font-size:19px;margin:0 0 18px;color:var(--deep)}
+    label{display:block;font-size:13px;margin:14px 0 7px;color:#42584d}
+    input,textarea{width:100%;font:inherit;font-size:14px;padding:13px;border:1px solid #d7e1d9;border-radius:11px;background:#fff;color:#20352e;outline:none}
+    input:focus,textarea:focus{border-color:#5a9277;box-shadow:0 0 0 3px #5a92771a}
+    textarea{min-height:105px;resize:vertical;line-height:1.8}
+    button{font:inherit;border:0;border-radius:11px;padding:12px 17px;cursor:pointer;background:var(--green);color:white;font-size:14px}
+    button:disabled{opacity:.55;cursor:wait}.secondary{background:#edf3ef;color:var(--green)}.danger{background:#fff0ee;color:#a33d34}
+    .actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:18px}.hidden{display:none!important}
+    .message{margin-top:15px;padding:11px 13px;border-radius:10px;font-size:13px;line-height:1.8;display:none}
+    .message.show{display:block}.message.error{background:#fff0ee;color:#9c332b}.message.ok{background:#eaf5ed;color:#286b43}
+    .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+    .welcome{font-size:14px;color:var(--muted);line-height:1.8}.welcome strong{color:var(--deep)}
+    .request{border:1px solid var(--line);border-radius:13px;padding:15px;margin:12px 0}
+    .request p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:13px;color:#52645a}
+    .meta{font-size:12px;color:#78877f;line-height:1.9}.request .actions{margin-top:10px}
+    .section{border-top:1px solid var(--line);margin-top:24px;padding-top:22px}
+    .empty{color:var(--muted);font-size:13px;padding:16px 0}
+    @media(max-width:520px){body{padding:14px}.panel{padding:20px}.wrap{margin:2vh auto}.brand h1{font-size:24px}}
   </style>
 </head>
 <body>
-  <main class="panel">
-    <div class="logo">🏡</div>
-    <h1>کلبه دوستان</h1>
-    <p>
-      فضای خصوصی و امن برای اشتراک‌گذاری
-      فایل‌ها و خاطرات دوستان
-    </p>
-    <div class="status">در حال آماده‌سازی</div>
+  <main class="wrap">
+    <header class="brand"><div class="logo">🏡</div><h1>کلبه دوستان</h1><p>فضای خصوصی برای اشتراک‌گذاری فایل‌ها و خاطرات دوستان</p></header>
+
+    <section id="loginPanel" class="panel">
+      <h2>ورود به حساب</h2>
+      <form id="loginForm">
+        <label for="username">نام کاربری</label>
+        <input id="username" name="username" autocomplete="username" required maxlength="80">
+        <label for="password">رمز عبور</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+        <div class="actions"><button id="loginButton" type="submit">ورود</button></div>
+      </form>
+      <div id="loginMessage" class="message" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="homePanel" class="panel hidden">
+      <div class="topbar">
+        <div class="welcome">خوش آمدید، <strong id="displayName"></strong><div id="roleText"></div></div>
+        <button id="logoutButton" class="secondary" type="button">خروج از حساب</button>
+      </div>
+      <div id="friendArea" class="hidden">
+        <h2>درخواست تغییر دستگاه</h2>
+        <p class="meta">اگر دستگاه اصلی خود را عوض کرده‌اید، دلیل درخواست را بنویسید. ورود از دستگاه جدید فقط پس از تأیید مدیر ممکن می‌شود.</p>
+        <form id="resetForm">
+          <label for="resetReason">دلیل درخواست</label>
+          <textarea id="resetReason" maxlength="500" minlength="5" required placeholder="برای مثال: دستگاه قبلی خراب شده است."></textarea>
+          <div class="actions"><button id="resetButton" type="submit">ثبت درخواست</button></div>
+        </form>
+        <div id="resetMessage" class="message" role="status" aria-live="polite"></div>
+      </div>
+      <div id="adminArea" class="hidden section">
+        <div class="topbar"><h2 style="margin:0">درخواست‌های تغییر دستگاه</h2><button id="refreshButton" class="secondary" type="button">به‌روزرسانی</button></div>
+        <div id="requestsList" aria-live="polite"><div class="empty">در حال دریافت درخواست‌ها...</div></div>
+        <div id="adminMessage" class="message" role="status" aria-live="polite"></div>
+      </div>
+    </section>
   </main>
+
+  <script>
+    (() => {
+      "use strict";
+      const API = "https://kolbeh-dostan-api.ffarhadd.workers.dev";
+      const $ = (id) => document.getElementById(id);
+      const state = { token: localStorage.getItem("kd_session") || "", user: null, busy: false };
+
+      function showMessage(id, message, type = "ok") {
+        const el = $(id); el.textContent = message; el.className = "message show " + type;
+      }
+      function clearMessage(id) { $(id).className = "message"; $(id).textContent = ""; }
+      function setBusy(button, busy, label) {
+        button.disabled = busy;
+        if (busy) { button.dataset.oldLabel = button.textContent; button.textContent = label || "لطفاً صبر کنید..."; }
+        else if (button.dataset.oldLabel) { button.textContent = button.dataset.oldLabel; delete button.dataset.oldLabel; }
+      }
+      function getDeviceToken() {
+        let value = localStorage.getItem("kd_device");
+        if (!value) {
+          const bytes = crypto.getRandomValues(new Uint8Array(32));
+          value = btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+          localStorage.setItem("kd_device", value);
+        }
+        return value;
+      }
+      async function api(path, options = {}) {
+        const headers = new Headers(options.headers || {});
+        if (options.body) headers.set("Content-Type", "application/json");
+        if (state.token) headers.set("Authorization", "Bearer " + state.token);
+        const res = await fetch(API + path, { ...options, headers, cache: "no-store" });
+        let data;
+        try { data = await res.json(); } catch { throw new Error("پاسخ سرور قابل خواندن نیست."); }
+        if (!res.ok || data.success === false) throw new Error(data.error || "درخواست ناموفق بود.");
+        return data;
+      }
+      function showLogin() {
+        state.token = ""; state.user = null; localStorage.removeItem("kd_session");
+        $("loginPanel").classList.remove("hidden"); $("homePanel").classList.add("hidden");
+      }
+      async function showHome(user) {
+        state.user = user;
+        $("loginPanel").classList.add("hidden"); $("homePanel").classList.remove("hidden");
+        $("displayName").textContent = user.displayName || user.username;
+        $("roleText").textContent = user.role === "admin" ? "مدیر سامانه" : "عضو کلبه دوستان";
+        $("friendArea").classList.toggle("hidden", user.role === "admin");
+        $("adminArea").classList.toggle("hidden", user.role !== "admin");
+        if (user.role === "admin") await loadRequests();
+      }
+      function makeRequestCard(item) {
+        const card = document.createElement("article"); card.className = "request";
+        const heading = document.createElement("strong"); heading.textContent = item.display_name + " (" + item.username + ")";
+        const meta = document.createElement("div"); meta.className = "meta";
+        meta.textContent = "ثبت: " + (item.requested_at || "—") + " | وضعیت: " + item.status;
+        const reason = document.createElement("p"); reason.textContent = item.reason;
+        card.append(heading, meta, reason);
+        if (item.status === "pending") {
+          const actions = document.createElement("div"); actions.className = "actions";
+          const approve = document.createElement("button"); approve.textContent = "تأیید درخواست";
+          const reject = document.createElement("button"); reject.textContent = "رد درخواست"; reject.className = "danger";
+          approve.addEventListener("click", () => reviewRequest(item.id, "approved", approve, reject));
+          reject.addEventListener("click", () => reviewRequest(item.id, "rejected", approve, reject));
+          actions.append(approve, reject); card.append(actions);
+        }
+        return card;
+      }
+      async function loadRequests() {
+        const list = $("requestsList"); list.replaceChildren();
+        const loading = document.createElement("div"); loading.className = "empty"; loading.textContent = "در حال دریافت درخواست‌ها..."; list.append(loading);
+        try {
+          const data = await api("/admin/device-reset-requests?status=pending");
+          list.replaceChildren();
+          if (!data.requests || !data.requests.length) {
+            const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "درخواست در انتظاری وجود ندارد."; list.append(empty); return;
+          }
+          data.requests.forEach(item => list.append(makeRequestCard(item)));
+        } catch (error) {
+          list.replaceChildren(); const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = error.message; list.append(empty);
+        }
+      }
+      async function reviewRequest(id, decision, firstButton, secondButton) {
+        if (!confirm(decision === "approved" ? "درخواست را تأیید می‌کنید؟ نشست‌های قبلی این حساب باطل می‌شوند." : "درخواست را رد می‌کنید؟")) return;
+        firstButton.disabled = true; secondButton.disabled = true; clearMessage("adminMessage");
+        try {
+          await api("/admin/device-reset-requests/decision", { method: "POST", body: JSON.stringify({ requestId: id, decision }) });
+          showMessage("adminMessage", decision === "approved" ? "درخواست تأیید شد." : "درخواست رد شد.");
+          await loadRequests();
+        } catch (error) {
+          showMessage("adminMessage", error.message, "error"); firstButton.disabled = false; secondButton.disabled = false;
+        }
+      }
+
+      $("loginForm").addEventListener("submit", async (event) => {
+        event.preventDefault(); if (state.busy) return;
+        clearMessage("loginMessage"); state.busy = true; setBusy($("loginButton"), true);
+        try {
+          const data = await api("/auth/login", { method: "POST", body: JSON.stringify({
+            username: $("username").value.trim(),
+            password: $("password").value,
+            deviceToken: getDeviceToken(),
+            deviceName: (navigator.userAgent || "Browser").slice(0,100)
+          }) });
+          state.token = data.token; localStorage.setItem("kd_session", data.token);
+          $("password").value = "";
+          await showHome(data.user);
+        } catch (error) { showMessage("loginMessage", error.message, "error"); }
+        finally { state.busy = false; setBusy($("loginButton"), false); }
+      });
+
+      $("resetForm").addEventListener("submit", async (event) => {
+        event.preventDefault(); clearMessage("resetMessage"); setBusy($("resetButton"), true);
+        try {
+          const data = await api("/device-reset/request", { method: "POST", body: JSON.stringify({ reason: $("resetReason").value.trim() }) });
+          showMessage("resetMessage", data.message || "درخواست ثبت شد."); $("resetReason").value = "";
+        } catch (error) { showMessage("resetMessage", error.message, "error"); }
+        finally { setBusy($("resetButton"), false); }
+      });
+      $("refreshButton").addEventListener("click", loadRequests);
+      $("logoutButton").addEventListener("click", async () => {
+        try { await api("/auth/logout", { method: "POST" }); } catch {}
+        showLogin();
+      });
+
+      (async () => {
+        if (!state.token) return;
+        try { const data = await api("/auth/me"); await showHome(data.user); }
+        catch { showLogin(); }
+      })();
+    })();
+  </script>
 </body>
 </html>
