@@ -1,0 +1,360 @@
+const encoder = new TextEncoder();
+
+function toHex(buffer) {
+  return Array.from(new Uint8Array(buffer))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function sha256(value) {
+  return toHex(await crypto.subtle.digest(
+    "SHA-256",
+    typeof value === "string" ? encoder.encode(value) : value
+  ));
+}
+
+async function hmac(key, value) {
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  return new Uint8Array(await crypto.subtle.sign(
+    "HMAC", cryptoKey, encoder.encode(value)
+  ));
+}
+
+async function getSigningKey(secret, date, region) {
+  const kDate = await hmac(encoder.encode("AWS4" + secret), date);
+  const kRegion = await hmac(kDate, region);
+  const kService = await hmac(kRegion, "s3");
+  return await hmac(kService, "aws4_request");
+}
+
+async function checkFilebase(env) {
+  try {
+    const endpoint = env.S3_ENDPOINT;
+    const bucket = env.S3_BUCKET;
+    const accessKey = env.S3_ACCESS_KEY_ID;
+    const secretKey = env.S3_SECRET_ACCESS_KEY;
+    const region = env.S3_REGION || "auto";
+
+    if (!endpoint || !bucket || !accessKey || !secretKey) {
+      return { success: false, error: "Filebase configuration is incomplete" };
+    }
+
+    const url = new URL(endpoint);
+    const now = new Date();
+    const date = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+    const dateStamp = date.slice(0, 8);
+    const payloadHash = await sha256("");
+    const canonicalUri = `/${bucket}`;
+    const canonicalHeaders =
+      `host:${url.host}\n` +
+      `x-amz-content-sha256:${payloadHash}\n` +
+      `x-amz-date:${date}\n`;
+    const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+    const canonicalRequest = [
+      "HEAD", canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash
+    ].join("\n");
+    const credentialScope = `${dateStamp}/${region}/s3/aws4_request`;
+    const stringToSign = [
+      "AWS4-HMAC-SHA256", date, credentialScope, await sha256(canonicalRequest)
+    ].join("\n");
+    const signingKey = await getSigningKey(secretKey, dateStamp, region);
+    const signature = toHex(await crypto.subtle.sign(
+      "HMAC",
+      await crypto.subtle.importKey(
+        "raw", signingKey, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+      ),
+      encoder.encode(stringToSign)
+    ));
+    const authorization =
+      `AWS4-HMAC-SHA256 Credential=${accessKey}/${credentialScope}, ` +
+      `SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+    const response = await fetch(`${url.origin}${canonicalUri}`, {
+      method: "HEAD",
+      headers: {
+        "x-amz-date": date,
+        "x-amz-content-sha256": payloadHash,
+        "Authorization": authorization
+      }
+    });
+
+    return {
+      success: response.status >= 200 && response.status < 300,
+      http_status: response.status
+    };
+  } catch (error) {
+    console.error("FILEBASE ERROR:", error?.stack || error?.message);
+    return { success: false, error: "Filebase connection failed" };
+  }
+}
+
+const ALLOWED_ORIGIN = "https://ffarhadd.github.io";
+const SESSION_DAYS = 7;
+const LOGIN_WINDOW_SECONDS = 15 * 60;
+const LOGIN_MAX_FAILURES = 10;
+
+function response(data, status = 200, origin = null, extraHeaders = {}) {
+  const headers = new Headers({
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Vary": "Origin",
+    ...extraHeaders
+  });
+  if (origin === ALLOWED_ORIGIN) {
+    headers.set("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
+  }
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function randomToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeStoredValue(value) {
+  if (/^[0-9a-f]+$/i.test(value) && value.length % 2 === 0) {
+    const out = new Uint8Array(value.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(value.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  return Uint8Array.from(binary, c => c.charCodeAt(0));
+}
+
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function verifyPassword(password, storedHash) {
+  try {
+    const parts = String(storedHash || "").split("$");
+    if (parts.length !== 5 || parts[0] !== "pbkdf2" || parts[1] !== "sha256") return false;
+    const iterations = Number(parts[2]);
+    if (!Number.isInteger(iterations) || iterations < 10000 || iterations > 1000000) return false;
+
+    const salt = decodeStoredValue(parts[3]);
+    const expected = decodeStoredValue(parts[4]);
+    if (salt.length < 8 || expected.length !== 32) return false;
+
+    const key = await crypto.subtle.importKey(
+      "raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]
+    );
+    const derived = new Uint8Array(await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt, iterations, hash: "SHA-256" }, key, 256
+    ));
+    return safeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+async function getIpHash(request, env) {
+  if (!env.LOGIN_RATE_LIMIT_SECRET || env.LOGIN_RATE_LIMIT_SECRET.length < 32) {
+    throw new Error("LOGIN_RATE_LIMIT_SECRET is not configured");
+  }
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  return toHex(await hmac(encoder.encode(env.LOGIN_RATE_LIMIT_SECRET), ip));
+}
+
+async function authenticate(request, env) {
+  const authorization = request.headers.get("Authorization") || "";
+  const match = authorization.match(/^Bearer\s+([A-Za-z0-9_-]{40,})$/);
+  if (!match) return null;
+
+  const tokenHash = await sha256(match[1]);
+  const now = new Date().toISOString();
+  const row = await env.DB.prepare(
+    `SELECT s.id AS session_id, s.user_id, u.username, u.display_name, u.role, u.status
+     FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token_hash = ? AND s.revoked_at IS NULL
+       AND s.expires_at > ? AND u.status = 'active'`
+  ).bind(tokenHash, now).first();
+
+  if (!row) return null;
+  await env.DB.prepare(
+    "UPDATE sessions SET last_seen_at = ? WHERE id = ?"
+  ).bind(now, row.session_id).run();
+  return row;
+}
+
+async function handleLogin(request, env) {
+  let body;
+  try {
+    if (Number(request.headers.get("Content-Length") || 0) > 8192) {
+      return response({ success: false, error: "Request too large" }, 413, ALLOWED_ORIGIN);
+    }
+    body = await request.json();
+  } catch {
+    return response({ success: false, error: "Invalid JSON" }, 400, ALLOWED_ORIGIN);
+  }
+
+  const username = typeof body.username === "string" ? body.username.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  const deviceToken = typeof body.deviceToken === "string" ? body.deviceToken : "";
+  const deviceName = typeof body.deviceName === "string" ? body.deviceName.trim().slice(0, 100) : "Unknown device";
+
+  if (!username || !password || deviceToken.length < 40 || deviceToken.length > 128) {
+    return response({ success: false, error: "نام کاربری، رمز عبور یا شناسه دستگاه نامعتبر است." }, 400, ALLOWED_ORIGIN);
+  }
+
+  let ipHash;
+  try {
+    ipHash = await getIpHash(request, env);
+  } catch (error) {
+    console.error("LOGIN CONFIG ERROR:", error?.message);
+    return response({ success: false, error: "Login service is not configured" }, 503, ALLOWED_ORIGIN);
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const cutoff = nowSeconds - LOGIN_WINDOW_SECONDS;
+  const attempts = await env.DB.prepare(
+    "SELECT COUNT(*) AS total FROM login_attempts WHERE ip_hash = ? AND attempted_at > ? AND success = 0"
+  ).bind(ipHash, cutoff).first();
+
+  if ((attempts?.total || 0) >= LOGIN_MAX_FAILURES) {
+    return response({ success: false, error: "تعداد تلاش‌ها بیش از حد مجاز است. ۱۵ دقیقه دیگر تلاش کنید." }, 429, ALLOWED_ORIGIN);
+  }
+
+  const user = await env.DB.prepare(
+    "SELECT id, username, password_hash, display_name, status, role FROM users WHERE username = ?"
+  ).bind(username).first();
+
+  const passwordValid = user ? await verifyPassword(password, user.password_hash) : false;
+  if (!user || !passwordValid || user.status !== "active") {
+    await env.DB.prepare(
+      "INSERT INTO login_attempts (id, ip_hash, attempted_at, success) VALUES (?, ?, ?, 0)"
+    ).bind(crypto.randomUUID(), ipHash, nowSeconds).run();
+    return response({ success: false, error: "نام کاربری یا رمز عبور نادرست است." }, 401, ALLOWED_ORIGIN);
+  }
+
+  const deviceHash = await sha256(deviceToken);
+  const timestamp = new Date().toISOString();
+  let device = await env.DB.prepare(
+    "SELECT id, device_token_hash, status FROM devices WHERE user_id = ?"
+  ).bind(user.id).first();
+
+  if (!device) {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO devices
+       (id, user_id, device_token_hash, device_name, status, registered_at, last_seen_at)
+       VALUES (?, ?, ?, ?, 'active', ?, ?)`
+    ).bind(crypto.randomUUID(), user.id, deviceHash, deviceName, timestamp, timestamp).run();
+
+    device = await env.DB.prepare(
+      "SELECT id, device_token_hash, status FROM devices WHERE user_id = ?"
+    ).bind(user.id).first();
+  }
+
+  if (!device || device.status !== "active" || !safeEqual(
+    decodeStoredValue(device.device_token_hash), decodeStoredValue(deviceHash)
+  )) {
+    await env.DB.prepare(
+      "INSERT INTO login_attempts (id, ip_hash, attempted_at, success) VALUES (?, ?, ?, 0)"
+    ).bind(crypto.randomUUID(), ipHash, nowSeconds).run();
+    return response({ success: false, error: "این حساب به دستگاه دیگری متصل است یا دستگاه آن غیرفعال شده است." }, 403, ALLOWED_ORIGIN);
+  }
+
+  const rawSessionToken = randomToken();
+  const sessionHash = await sha256(rawSessionToken);
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 86400000).toISOString();
+  await env.DB.prepare(
+    `INSERT INTO sessions
+     (id, user_id, token_hash, created_at, expires_at, revoked_at, last_seen_at)
+     VALUES (?, ?, ?, ?, ?, NULL, ?)`
+  ).bind(crypto.randomUUID(), user.id, sessionHash, timestamp, expiresAt, timestamp).run();
+
+  await env.DB.prepare(
+    "INSERT INTO login_attempts (id, ip_hash, attempted_at, success) VALUES (?, ?, ?, 1)"
+  ).bind(crypto.randomUUID(), ipHash, nowSeconds).run();
+
+  // Occasional cleanup of old rate-limit records.
+  await env.DB.prepare(
+    "DELETE FROM login_attempts WHERE attempted_at < ?"
+  ).bind(nowSeconds - 30 * 86400).run();
+
+  return response({
+    success: true,
+    token: rawSessionToken,
+    expiresAt,
+    user: { username: user.username, displayName: user.display_name, role: user.role }
+  }, 200, ALLOWED_ORIGIN);
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      const url = new URL(request.url);
+      const origin = request.headers.get("Origin");
+
+      if (origin && origin !== ALLOWED_ORIGIN) {
+        return response({ success: false, error: "Origin not allowed" }, 403);
+      }
+
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, Authorization",
+            "Access-Control-Max-Age": "86400",
+            "Vary": "Origin"
+          }
+        });
+      }
+
+      if (url.pathname === "/health" && request.method === "GET") {
+        const database = await env.DB.prepare(
+          "SELECT 'Kolbeh Doostan' AS project, 'Connected' AS status"
+        ).first();
+        const storage = await checkFilebase(env);
+        return response({
+          success: database.status === "Connected" && storage.success,
+          database,
+          filebase: storage
+        }, 200, origin);
+      }
+
+      if (url.pathname === "/auth/login" && request.method === "POST") {
+        return await handleLogin(request, env);
+      }
+
+      if (url.pathname === "/auth/me" && request.method === "GET") {
+        const user = await authenticate(request, env);
+        if (!user) return response({ success: false, error: "Unauthorized" }, 401, origin);
+        return response({
+          success: true,
+          user: {
+            username: user.username,
+            displayName: user.display_name,
+            role: user.role
+          }
+        }, 200, origin);
+      }
+
+      if (url.pathname === "/auth/logout" && request.method === "POST") {
+        const user = await authenticate(request, env);
+        if (!user) return response({ success: false, error: "Unauthorized" }, 401, origin);
+        const token = request.headers.get("Authorization").replace(/^Bearer\s+/i, "");
+        await env.DB.prepare(
+          "UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL"
+        ).bind(new Date().toISOString(), await sha256(token)).run();
+        return response({ success: true }, 200, origin);
+      }
+
+      return response({ success: false, error: "Not found" }, 404, origin);
+    } catch (error) {
+      console.error("WORKER ERROR:", error?.stack || error?.message || String(error));
+      return response({ success: false, error: "Internal server error" }, 500,
+        request.headers.get("Origin") === ALLOWED_ORIGIN ? ALLOWED_ORIGIN : null);
+    }
+  }
+};
