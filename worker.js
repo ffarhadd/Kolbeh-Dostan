@@ -405,7 +405,7 @@ async function handleLogin(request, env) {
   const deviceHash = await sha256(deviceToken);
   const timestamp = new Date().toISOString();
   let device = await env.DB.prepare(
-    "SELECT id, device_token_hash, status FROM devices WHERE user_id = ?"
+    "SELECT id, device_token_hash, status, last_seen_at FROM devices WHERE user_id = ?"
   ).bind(user.id).first();
 
   if (!device) {
@@ -416,7 +416,7 @@ async function handleLogin(request, env) {
     ).bind(crypto.randomUUID(), user.id, deviceHash, deviceName, timestamp, timestamp).run();
 
     device = await env.DB.prepare(
-      "SELECT id, device_token_hash, status FROM devices WHERE user_id = ?"
+      "SELECT id, device_token_hash, status, last_seen_at FROM devices WHERE user_id = ?"
     ).bind(user.id).first();
   }
 
@@ -437,7 +437,7 @@ async function handleLogin(request, env) {
       ).bind(deviceHash, deviceName, timestamp, timestamp, device.id, device.last_seen_at).run();
 
       device = await env.DB.prepare(
-        "SELECT id, device_token_hash, status FROM devices WHERE user_id = ?"
+        "SELECT id, device_token_hash, status, last_seen_at FROM devices WHERE user_id = ?"
       ).bind(user.id).first();
     }
   }
