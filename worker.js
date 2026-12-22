@@ -263,8 +263,13 @@ async function handleUploadComplete(request, env, user) {
     const resultXml = await completed.text();
     if (!completed.ok || /<Error[ >]/.test(resultXml)) {
       await env.DB.prepare("UPDATE upload_sessions SET status='uploading' WHERE id=? AND status='completing'").bind(session.id).run();
-      console.error("S3 multipart completion failed:", completed.status, resultXml.slice(0,500));
-      return response({ success: false, error: "تکمیل فایل در فضای ذخیره‌سازی ناموفق بود." }, 502, ALLOWED_ORIGIN);
+      console.error("S3 multipart completion failed:", completed.status, resultXml.slice(0,1200));
+      return response({
+        success: false,
+        error: "تکمیل فایل در فضای ذخیره‌سازی ناموفق بود.",
+        storageStatus: completed.status,
+        storageResponse: resultXml.slice(0,1200)
+      }, 502, ALLOWED_ORIGIN);
     }
     const fileId = crypto.randomUUID();
     try {
