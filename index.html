@@ -337,7 +337,10 @@
             const start = (partNumber - 1) * started.partSize;
             const chunk = file.slice(start, Math.min(start + started.partSize, file.size));
             const uploaded = await fetch(signed.url, { method: "PUT", body: chunk });
-            if (!uploaded.ok) throw new Error("بارگذاری قطعه " + partNumber + " ناموفق بود (HTTP " + uploaded.status + ").");
+            if (!uploaded.ok) {
+              const storageError = (await uploaded.text()).slice(0, 1200);
+              throw new Error("بارگذاری قطعه " + partNumber + " ناموفق بود (HTTP " + uploaded.status + "). پاسخ فضای ذخیره‌سازی: " + (storageError || "بدون توضیح"));
+            }
             const etag = uploaded.headers.get("ETag");
             if (!etag) throw new Error("شناسه ETag قطعه " + partNumber + " دریافت نشد؛ تنظیم CORS فضای ذخیره‌سازی را بررسی کنید.");
             parts.push({ partNumber, etag });
