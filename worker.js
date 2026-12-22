@@ -98,7 +98,7 @@ function rfc3986(value) {
 }
 function canonicalQuery(params) {
   return params.map(([k, v]) => [rfc3986(k), rfc3986(v)])
-    .sort((a, b) => a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]))
+    .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)
     .map(([k, v]) => k + "=" + v).join("&");
 }
 function s3ObjectPath(bucket, key) {
