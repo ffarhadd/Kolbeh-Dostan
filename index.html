@@ -125,6 +125,22 @@
         </form>
         <div id="resetMessage" class="message" role="status" aria-live="polite"></div>
       </div>
+      <section id="uploadArea" class="section">
+        <h2>بارگذاری فایل</h2>
+        <p class="meta">حداکثر حجم هر فایل ۳۰۰ مگابایت است. فایل مستقیماً و به‌صورت قطعه‌ای در فضای خصوصی ذخیره می‌شود.</p>
+        <form id="uploadForm">
+          <label for="uploadFile">انتخاب فایل</label>
+          <input id="uploadFile" type="file" required>
+          <label for="uploadTitle">عنوان فایل</label>
+          <input id="uploadTitle" maxlength="160" required placeholder="عنوانی برای نمایش فایل">
+          <label for="uploadDescription">توضیحات (اختیاری)</label>
+          <textarea id="uploadDescription" maxlength="2000" placeholder="توضیح کوتاه درباره فایل"></textarea>
+          <div class="actions"><button id="uploadButton" type="submit">شروع بارگذاری</button></div>
+        </form>
+        <div id="uploadProgress" class="meta" role="status" aria-live="polite"></div>
+        <div id="uploadMessage" class="message" role="status" aria-live="polite"></div>
+      </section>
+
       <div id="adminArea" class="hidden section">
         <div class="topbar"><h2 style="margin:0">درخواست‌های تغییر دستگاه</h2><button id="refreshButton" class="secondary" type="button">به‌روزرسانی</button></div>
         <div id="requestsList" aria-live="polite"><div class="empty">در حال دریافت درخواست‌ها...</div></div>
@@ -283,6 +299,66 @@
           list.replaceChildren(); const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = error.message; list.append(empty);
         }
       }
+
+      $("uploadFile").addEventListener("change", () => {
+        const file = $("uploadFile").files[0];
+        if (file && !$("uploadTitle").value.trim()) $("uploadTitle").value = file.name;
+      });
+
+      $("uploadForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const file = $("uploadFile").files[0];
+        if (!file) { showMessage("uploadMessage", "ابتدا یک فایل انتخاب کنید.", "error"); return; }
+        if (file.size < 1 || file.size > 314572800) {
+          showMessage("uploadMessage", "حجم فایل باید بیشتر از صفر و حداکثر ۳۰۰ مگابایت باشد.", "error"); return;
+        }
+        const title = $("uploadTitle").value.trim();
+        const description = $("uploadDescription").value.trim();
+        if (!title || title.length > 160 || description.length > 2000) {
+          showMessage("uploadMessage", "عنوان یا توضیحات فایل معتبر نیست.", "error"); return;
+        }
+        const button = $("uploadButton");
+        const progress = $("uploadProgress");
+        clearMessage("uploadMessage"); setBusy(button, true, "در حال بارگذاری...");
+        let uploadSessionId = "";
+        let completed = false;
+        try {
+          progress.textContent = "در حال آماده‌سازی فضای ذخیره‌سازی...";
+          const started = await api("/uploads/start", { method: "POST", body: JSON.stringify({
+            title, description, originalName: file.name, mimeType: file.type || "application/octet-stream", fileSize: file.size
+          }) });
+          uploadSessionId = started.uploadSessionId;
+          if (!uploadSessionId || !Number.isInteger(started.totalParts) || started.totalParts < 1) throw new Error("پاسخ شروع آپلود معتبر نیست.");
+          const parts = [];
+          for (let partNumber = 1; partNumber <= started.totalParts; partNumber++) {
+            progress.textContent = "در حال بارگذاری قطعه " + partNumber + " از " + started.totalParts + " ...";
+            const signed = await api("/uploads/part-url", { method: "POST", body: JSON.stringify({ uploadSessionId, partNumber }) });
+            if (!signed.url) throw new Error("نشانی بارگذاری قطعه دریافت نشد.");
+            const start = (partNumber - 1) * started.partSize;
+            const chunk = file.slice(start, Math.min(start + started.partSize, file.size));
+            const uploaded = await fetch(signed.url, { method: "PUT", body: chunk });
+            if (!uploaded.ok) throw new Error("بارگذاری قطعه " + partNumber + " ناموفق بود (HTTP " + uploaded.status + ").");
+            const etag = uploaded.headers.get("ETag");
+            if (!etag) throw new Error("شناسه ETag قطعه " + partNumber + " دریافت نشد؛ تنظیم CORS فضای ذخیره‌سازی را بررسی کنید.");
+            parts.push({ partNumber, etag });
+            progress.textContent = "بارگذاری " + Math.min(file.size, partNumber * started.partSize) + " از " + file.size + " بایت";
+          }
+          progress.textContent = "در حال ثبت نهایی فایل...";
+          const result = await api("/uploads/complete", { method: "POST", body: JSON.stringify({ uploadSessionId, parts }) });
+          completed = true;
+          showMessage("uploadMessage", result.message || "فایل با موفقیت ثبت شد.");
+          progress.textContent = "بارگذاری کامل شد.";
+          $("uploadForm").reset();
+        } catch (error) {
+          if (uploadSessionId && !completed) {
+            try { await api("/uploads/abort", { method: "POST", body: JSON.stringify({ uploadSessionId }) }); } catch {}
+          }
+          showMessage("uploadMessage", error.message || "بارگذاری ناموفق بود.", "error");
+          progress.textContent = "بارگذاری کامل نشد.";
+        } finally {
+          setBusy(button, false);
+        }
+      });
 
       $("createFriendForm").addEventListener("submit", async (event) => {
         event.preventDefault(); clearMessage("friendMessage"); setBusy($("createFriendButton"), true);
