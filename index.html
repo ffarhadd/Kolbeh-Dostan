@@ -197,7 +197,7 @@
         const res = await fetch(API + path, { ...options, headers, cache: "no-store" });
         let data;
         try { data = await res.json(); } catch { throw new Error("پاسخ سرور قابل خواندن نیست."); }
-        if (!res.ok || data.success === false) throw new Error(data.error || "درخواست ناموفق بود.");
+        if (!res.ok || data.success === false) { const details = data.storageStatus ? "\nکد پاسخ فضای ذخیره‌سازی: " + data.storageStatus + "\nجزئیات: " + (data.storageResponse || "بدون توضیح") : ""; throw new Error((data.error || "درخواست ناموفق بود.") + details); }
         return data;
       }
       function showLogin() {
